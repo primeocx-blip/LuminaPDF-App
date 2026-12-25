@@ -1,5 +1,6 @@
 package com.luminapdf.reader;
 
+import android.content.ClipData;
 import android.content.Intent;
 import android.database.Cursor;
 import android.net.Uri;
@@ -7,10 +8,10 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.provider.OpenableColumns;
-import android.util.Base64;
 import com.getcapacitor.BridgeActivity;
 import org.json.JSONObject;
-import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.util.ArrayList;
 
@@ -31,7 +32,7 @@ public class MainActivity extends BridgeActivity {
 
     @SuppressWarnings("deprecation")
     private void handleShareIntent(Intent intent) {
-        if (intent == null) return;
+        if (intent == null || intent.getBooleanExtra("lumina_handled", false)) return;
         String action = intent.getAction();
         ArrayList<Uri> uris = new ArrayList<>();
 
@@ -46,26 +47,38 @@ public class MainActivity extends BridgeActivity {
             if (u != null) uris.add(u);
         }
 
+        // Check ClipData fallback (many modern Android apps use ClipData)
+        if (uris.isEmpty() && intent.getClipData() != null) {
+            ClipData clip = intent.getClipData();
+            for (int i = 0; i < clip.getItemCount(); i++) {
+                Uri u = clip.getItemAt(i).getUri();
+                if (u != null) uris.add(u);
+            }
+        }
+
         if (uris.isEmpty()) return;
-        intent.setAction(null);
+        intent.putExtra("lumina_handled", true);
 
         new Thread(() -> {
             for (Uri targetUri : uris) {
                 if (targetUri == null) continue;
                 final String fileName = getFileNameFromUri(targetUri);
+                File outFile = new File(getCacheDir(), "shared_" + System.currentTimeMillis() + ".pdf");
+
                 try (InputStream is = getContentResolver().openInputStream(targetUri);
-                     ByteArrayOutputStream buffer = new ByteArrayOutputStream()) {
+                     FileOutputStream fos = new FileOutputStream(outFile)) {
 
                     if (is == null) continue;
-                    byte[] chunk = new byte[16384];
+                    byte[] chunk = new byte[32768];
                     int nRead;
-                    while ((nRead = is.read(chunk, 0, chunk.length)) != -1) {
-                        buffer.write(chunk, 0, nRead);
+                    while ((nRead = is.read(chunk)) != -1) {
+                        fos.write(chunk, 0, nRead);
                     }
+                    fos.flush();
 
-                    final String base64 = Base64.encodeToString(buffer.toByteArray(), Base64.NO_WRAP);
                     final String safeName = JSONObject.quote(fileName);
-                    deliverToWebViewWhenReady(safeName, base64, 0);
+                    final String safePath = JSONObject.quote(outFile.getAbsolutePath());
+                    deliverToWebViewWhenReady(safeName, safePath, 0);
                 } catch (Exception e) {
                     e.printStackTrace();
                 }
@@ -73,22 +86,22 @@ public class MainActivity extends BridgeActivity {
         }).start();
     }
 
-    private void deliverToWebViewWhenReady(String safeName, String base64, int attempt) {
-        if (attempt > 25) return;
+    private void deliverToWebViewWhenReady(String safeName, String safePath, int attempt) {
+        if (attempt > 30) return;
         Handler handler = new Handler(Looper.getMainLooper());
         handler.post(() -> {
             if (getBridge() == null || getBridge().getWebView() == null) {
-                handler.postDelayed(() -> deliverToWebViewWhenReady(safeName, base64, attempt + 1), 250);
+                handler.postDelayed(() -> deliverToWebViewWhenReady(safeName, safePath, attempt + 1), 250);
                 return;
             }
             getBridge().getWebView().evaluateJavascript(
-                "typeof window.receiveSharedPdfBase64 === 'function'",
+                "typeof window.receiveSharedPdfPath === 'function'",
                 ready -> {
                     if ("true".equals(ready)) {
-                        String js = "window.receiveSharedPdfBase64(" + safeName + ", '" + base64 + "');";
+                        String js = "window.receiveSharedPdfPath(" + safeName + ", " + safePath + ");";
                         getBridge().getWebView().evaluateJavascript(js, null);
                     } else {
-                        handler.postDelayed(() -> deliverToWebViewWhenReady(safeName, base64, attempt + 1), 250);
+                        handler.postDelayed(() -> deliverToWebViewWhenReady(safeName, safePath, attempt + 1), 250);
                     }
                 }
             );
