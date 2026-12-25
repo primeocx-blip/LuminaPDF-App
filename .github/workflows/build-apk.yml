@@ -30,7 +30,7 @@ jobs:
       - name: Create Android project
         run: npx cap add android
 
-      - name: Apply Native MainActivity and Share Intent Filters
+      - name: Apply Native MainActivity and All Share Intent Filters
         run: |
           cp native/MainActivity.java android/app/src/main/java/com/luminapdf/reader/MainActivity.java
           node -e '
@@ -42,15 +42,31 @@ jobs:
                 <action android:name="android.intent.action.SEND" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:mimeType="application/pdf" />
+                <data android:mimeType="application/octet-stream" />
+                <data android:mimeType="*/*" />
+              </intent-filter>
+              <intent-filter>
+                <action android:name="android.intent.action.SEND_MULTIPLE" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="application/pdf" />
+                <data android:mimeType="application/octet-stream" />
+                <data android:mimeType="*/*" />
               </intent-filter>
               <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="content" />
+                <data android:scheme="file" />
                 <data android:mimeType="application/pdf" />
               </intent-filter>`;
-            xml = xml.replace(/(<activity[^>]*MainActivity[\s\S]*?)(<\/activity>)/, "$1" + filters + "\n        $2");
+            if (!xml.includes("</activity>")) {
+              throw new Error("Could not find </activity> in AndroidManifest.xml");
+            }
+            xml = xml.replace("</activity>", filters + "\n        </activity>");
             fs.writeFileSync(p, xml);
+            console.log("=== UPDATED MANIFEST ===");
+            console.log(fs.readFileSync(p, "utf8"));
           '
 
       - name: Sync Capacitor Android
