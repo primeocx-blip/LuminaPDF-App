@@ -12,6 +12,7 @@ import com.getcapacitor.BridgeActivity;
 import org.json.JSONObject;
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
+import java.util.ArrayList;
 
 public class MainActivity extends BridgeActivity {
 
@@ -32,35 +33,42 @@ public class MainActivity extends BridgeActivity {
     private void handleShareIntent(Intent intent) {
         if (intent == null) return;
         String action = intent.getAction();
-        Uri pdfUri = null;
+        ArrayList<Uri> uris = new ArrayList<>();
 
         if (Intent.ACTION_SEND.equals(action)) {
-            pdfUri = intent.getParcelableExtra(Intent.EXTRA_STREAM);
+            Uri u = intent.getParcelableExtra(Intent.EXTRA_STREAM);
+            if (u != null) uris.add(u);
+        } else if (Intent.ACTION_SEND_MULTIPLE.equals(action)) {
+            ArrayList<Uri> list = intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM);
+            if (list != null) uris.addAll(list);
         } else if (Intent.ACTION_VIEW.equals(action)) {
-            pdfUri = intent.getData();
+            Uri u = intent.getData();
+            if (u != null) uris.add(u);
         }
-        if (pdfUri == null) return;
 
+        if (uris.isEmpty()) return;
         intent.setAction(null);
-        final Uri targetUri = pdfUri;
-        final String fileName = getFileNameFromUri(targetUri);
 
         new Thread(() -> {
-            try (InputStream is = getContentResolver().openInputStream(targetUri);
-                 ByteArrayOutputStream buffer = new ByteArrayOutputStream()) {
+            for (Uri targetUri : uris) {
+                if (targetUri == null) continue;
+                final String fileName = getFileNameFromUri(targetUri);
+                try (InputStream is = getContentResolver().openInputStream(targetUri);
+                     ByteArrayOutputStream buffer = new ByteArrayOutputStream()) {
 
-                if (is == null) return;
-                byte[] chunk = new byte[16384];
-                int nRead;
-                while ((nRead = is.read(chunk, 0, chunk.length)) != -1) {
-                    buffer.write(chunk, 0, nRead);
+                    if (is == null) continue;
+                    byte[] chunk = new byte[16384];
+                    int nRead;
+                    while ((nRead = is.read(chunk, 0, chunk.length)) != -1) {
+                        buffer.write(chunk, 0, nRead);
+                    }
+
+                    final String base64 = Base64.encodeToString(buffer.toByteArray(), Base64.NO_WRAP);
+                    final String safeName = JSONObject.quote(fileName);
+                    deliverToWebViewWhenReady(safeName, base64, 0);
+                } catch (Exception e) {
+                    e.printStackTrace();
                 }
-
-                final String base64 = Base64.encodeToString(buffer.toByteArray(), Base64.NO_WRAP);
-                final String safeName = JSONObject.quote(fileName);
-                deliverToWebViewWhenReady(safeName, base64, 0);
-            } catch (Exception e) {
-                e.printStackTrace();
             }
         }).start();
     }
